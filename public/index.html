@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chaos Dice</title>
+<meta name="claude:search" content="Chaos Dice: a two-player online game on a 3D grid. Roll dice to move, race to the gold center, and play UNO-style cards for chaos.">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1e2433; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #f1eee6; }
+  #gl { position: fixed; inset: 0; width: 100vw; height: 100vh; image-rendering: pixelated; z-index: 0; display: block; }
+  .hud { position: fixed; z-index: 1; pointer-events: none; }
+  #title { top: 12px; left: 16px; font-weight: 900; letter-spacing: .12em; font-size: 1.2rem; text-shadow: 2px 2px 0 #000; }
+  #status { top: 44px; left: 16px; font-size: 1rem; font-weight: 700; text-shadow: 1px 1px 0 #000; }
+  #room { top: 12px; right: 16px; font-size: .8rem; text-align: right; text-shadow: 1px 1px 0 #000; pointer-events: auto; }
+  #room a { color: #f2c14e; }
+  #players { top: 80px; left: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .pl { background: rgba(20,24,34,.85); border: 3px solid #000; padding: 8px 12px; min-width: 150px; box-shadow: 4px 4px 0 #000; }
+  .pl.active { border-color: #f2c14e; }
+  .pl .name { font-weight: 800; }
+  .pl .meta { font-size: .8rem; opacity: .85; }
+  .dot { display: inline-block; width: 12px; height: 12px; border: 2px solid #000; margin-right: 6px; vertical-align: -1px; }
+  #log { top: 80px; right: 16px; width: min(300px, 38vw); max-height: 40vh; overflow: hidden; display: flex; flex-direction: column-reverse; font-size: .8rem; background: rgba(20,24,34,.8); border: 3px solid #000; padding: 8px; box-shadow: 4px 4px 0 #000; }
+  #log div { padding: 2px 0; border-bottom: 1px dashed rgba(255,255,255,.15); }
+  #bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1; padding: 12px 16px calc(12px + env(safe-area-inset-bottom,0px)); background: linear-gradient(transparent, rgba(10,12,18,.9) 40%); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  #actions { display: flex; gap: 10px; }
+  button.btn { font: inherit; font-weight: 800; padding: 10px 18px; border: 3px solid #000; background: #f1eee6; color: #111; cursor: pointer; box-shadow: 3px 3px 0 #000; }
+  button.btn:disabled { opacity: .4; cursor: default; box-shadow: none; }
+  button.btn.roll { background: #f2c14e; }
+  #hand { display: flex; gap: 8px; overflow-x: auto; max-width: 100%; padding: 6px 4px 4px; min-height: 120px; }
+  .uno { flex: 0 0 auto; width: 74px; height: 108px; border-radius: 12px; border: 3px solid #000; color: #fff; position: relative; font-weight: 900; cursor: pointer; box-shadow: 3px 3px 0 #000; padding: 0; font-family: inherit; }
+  .uno:disabled { cursor: default; }
+  .uno.dim { filter: brightness(.45) saturate(.6); }
+  .uno.ok { transform: translateY(-8px); }
+  .uno.red { background: #e03a3a; } .uno.yellow { background: #f2c230; color: #111; }
+  .uno.green { background: #2f9e5a; } .uno.blue { background: #2f6fd6; }
+  .uno.wild { background: conic-gradient(#e03a3a 0 25%, #f2c230 0 50%, #2f9e5a 0 75%, #2f6fd6 0); color: #fff; }
+  .uno .big { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 2rem; text-shadow: 2px 2px 0 #000; }
+  .uno .tl, .uno .br { position: absolute; font-size: .8rem; }
+  .uno .tl { top: 4px; left: 6px; } .uno .br { bottom: 4px; right: 6px; transform: rotate(180deg); }
+  #picker { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 5; display: flex; align-items: center; justify-content: center; }
+  #picker[hidden] { display: none; }
+  .pick-box { background: #f1eee6; color: #111; border: 4px solid #000; padding: 18px; box-shadow: 6px 6px 0 #000; text-align: center; }
+  #colors { display: flex; gap: 10px; margin-top: 12px; }
+  #colors button { width: 64px; height: 64px; border: 3px solid #000; cursor: pointer; }
+  #toast { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #000; padding: 10px 16px; border: 3px solid #f2c14e; z-index: 6; font-weight: 700; display: none; }
+  #toast.show { display: block; }
+  #over { position: fixed; top: 35%; left: 50%; transform: translate(-50%, -50%); z-index: 2; text-align: center; display: none; background: rgba(10,12,18,.9); border: 4px solid #f2c14e; padding: 18px 24px; box-shadow: 6px 6px 0 #000; }
+  #over.show { display: block; }
+  #over h2 { margin: 0 0 10px; font-size: 1.8rem; }
+  @media (max-width: 720px) { #log { display: none; } #players { top: 70px; } .pl { min-width: 120px; } }
+</style>
+</head>
+<body>
+
+<div class="hud" id="title">CHAOS DICE</div>
+<div class="hud" id="status">Connecting...</div>
+<div class="hud" id="room"></div>
+<div class="hud" id="players"></div>
+<div class="hud" id="log"></div>
+<div id="over"><h2 id="overTitle"></h2><button class="btn" id="rematchBtn">Rematch</button></div>
+
+<div id="bottom">
+  <div id="actions">
+    <button class="btn" id="drawBtn">Draw</button>
+    <button class="btn roll" id="rollBtn">Roll dice</button>
+  </div>
+  <div id="hand"></div>
+</div>
+
+<div id="picker" hidden>
+  <div class="pick-box">
+    <b>Choose a color</b>
+    <div id="colors"></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  const N = 7, C = 3;
+  const $ = id => document.getElementById(id);
+  const COLORS = ['red', 'yellow', 'green', 'blue'];
+  const SYMS = { skip: '⊘', reverse: '⇄', draw2: '+2', wild: 'W', wild4: '+4' };
+  const HEX = { red: 0xe03a3a, yellow: 0xf2c230, green: 0x2f9e5a, blue: 0x2f6fd6 };
+
+  let S = null, seat = null, roomCode = null, ws = null, connected = [false, false];
+  let lastRollKey = null, spinUntil = 0, boardKey = '';
+
+  // ---------- Three.js: scene, outlines, dither post-process ----------
+  const PIX = 3;
+  const renderer = new THREE.WebGLRenderer({ antialias: false });
+  document.body.prepend(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1e2433);
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
+  camera.position.set(0, 13, 11);
+  camera.lookAt(0, 0, 0);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+  sun.position.set(5, 10, 6);
+  scene.add(sun);
+
+  const rt = new THREE.WebGLRenderTarget(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const postMat = new THREE.ShaderMaterial({
+    uniforms: { tDiffuse: { value: rt.texture }, levels: { value: 4.0 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+    `,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      uniform float levels;
+      varying vec2 vUv;
+      float bayer(vec2 p) {
+        vec2 q = mod(floor(p), 4.0);
+        vec4 r0 = vec4(0.0, 8.0, 2.0, 10.0);
+        vec4 r1 = vec4(12.0, 4.0, 14.0, 6.0);
+        vec4 r2 = vec4(3.0, 11.0, 1.0, 9.0);
+        vec4 r3 = vec4(15.0, 7.0, 13.0, 5.0);
+        vec4 row = q.y < 0.5 ? r0 : (q.y < 1.5 ? r1 : (q.y < 2.5 ? r2 : r3));
+        float v = q.x < 0.5 ? row.x : (q.x < 1.5 ? row.y : (q.x < 2.5 ? row.z : row.w));
+        return (v + 0.5) / 16.0;
+      }
+      void main() {
+        vec3 c = texture2D(tDiffuse, vUv).rgb;
+        vec3 q = floor(c * levels + bayer(gl_FragCoord.xy)) / levels;
+        gl_FragColor = vec4(q, 1.0);
+      }
+    `
+  });
+  const postScene = new THREE.Scene();
+  const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
+
+  function resize() {
+    const w = Math.max(160, Math.floor(innerWidth / PIX));
+    const h = Math.max(120, Math.floor(innerHeight / PIX));
+    renderer.setPixelRatio(1);
+    renderer.setSize(w, h, false);
+    renderer.domElement.style.width = innerWidth + 'px';
+    renderer.domElement.style.height = innerHeight + 'px';
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    rt.setSize(w, h);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function outline(mesh, geo) {
+    const e = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x111111 }));
+    mesh.add(e);
+  }
+
+  const TILE_COL = { blank: 0xd9d2bf, card: 0x7fc97f, disaster: 0xe0655a, reroll: 0xa58ad8, center: 0xf2c14e };
+  const boardGroup = new THREE.Group();
+  scene.add(boardGroup);
+
+  function buildBoard(board) {
+    while (boardGroup.children.length) {
+      const m = boardGroup.children.pop();
+      m.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    }
+    const geo = new THREE.BoxGeometry(0.92, 0.3, 0.92);
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const t = board[r][c];
+      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: TILE_COL[t] }));
+      mesh.position.set(c - C, -0.15, r - C);
+      outline(mesh, geo);
+      boardGroup.add(mesh);
+      if (t === 'center') {
+        const cg = new THREE.ConeGeometry(0.35, 0.9, 4);
+        const cone = new THREE.Mesh(cg, new THREE.MeshLambertMaterial({ color: 0xffe08a }));
+        cone.position.set(c - C, 0.6, r - C);
+        outline(cone, cg);
+        boardGroup.add(cone);
+      }
+    }
+  }
+
+  function makeToken(color) {
+    const g = new THREE.Group();
+    const bodyG = new THREE.CylinderGeometry(0.28, 0.36, 0.6, 8);
+    const body = new THREE.Mesh(bodyG, new THREE.MeshLambertMaterial({ color }));
+    body.position.y = 0.3;
+    outline(body, bodyG);
+    const headG = new THREE.SphereGeometry(0.24, 8, 6);
+    const head = new THREE.Mesh(headG, new THREE.MeshLambertMaterial({ color }));
+    head.position.y = 0.75;
+    outline(head, headG);
+    g.add(body, head);
+    scene.add(g);
+    return g;
+  }
+  const tokens = [makeToken(0x3a7bd5), makeToken(0xe0543c)];
+  const tokPos = [{ x: -3, z: -3 }, { x: 3, z: 3 }];
+
+  const diceG = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+  const dice = new THREE.Mesh(diceG, new THREE.MeshLambertMaterial({ color: 0xf6f3ea }));
+  dice.position.set(4.6, 0.5, 4.6);
+  outline(dice, diceG);
+  scene.add(dice);
+
+  function frame() {
+    requestAnimationFrame(frame);
+    if (S) {
+      S.players.forEach((p, i) => {
+        const tx = p.c - C, tz = p.r - C;
+        tokPos[i].x += (tx - tokPos[i].x) * 0.18;
+        tokPos[i].z += (tz - tokPos[i].z) * 0.18;
+        tokens[i].position.set(tokPos[i].x, 0, tokPos[i].z);
+      });
+    }
+    if (performance.now() < spinUntil) {
+      dice.rotation.x += 0.35;
+      dice.rotation.y += 0.45;
+    }
+    renderer.setRenderTarget(rt);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    renderer.render(postScene, postCam);
+  }
+  frame();
+
+  // ---------- UI ----------
+  function send(obj) {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+  }
+  function act(a) { send({ t: 'act', a }); }
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+
+  function cardEl(card, index, enabled) {
+    const b = document.createElement('button');
+    const sym = typeof card.v === 'number' ? String(card.v) : SYMS[card.v];
+    b.className = 'uno ' + card.c + (enabled ? ' ok' : ' dim');
+    b.innerHTML = `<span class="tl">${sym}</span><span class="big">${sym}</span><span class="br">${sym}</span>`;
+    b.disabled = !enabled;
+    b.onclick = () => {
+      if (card.c === 'wild') openPicker(index);
+      else act({ type: 'play', index });
+    };
+    return b;
+  }
+
+  function openPicker(index) {
+    const box = $('colors');
+    box.innerHTML = '';
+    COLORS.forEach(c => {
+      const b = document.createElement('button');
+      b.style.background = '#' + HEX[c].toString(16).padStart(6, '0');
+      b.onclick = () => {
+        $('picker').hidden = true;
+        act({ type: 'play', index, color: c });
+      };
+      box.appendChild(b);
+    });
+    $('picker').hidden = false;
+  }
+  $('picker').addEventListener('click', e => { if (e.target.id === 'picker') $('picker').hidden = true; });
+
+  function renderUI() {
+    const hasGame = !!S;
+    if (roomCode) {
+      const link = `${location.origin}/?room=${roomCode}`;
+      $('room').innerHTML = `Room <b>${roomCode}</b><br>${seat === 0 && !connected[1] ? `<a href="${link}" target="_blank">Invite link</a>` : ''}`;
+    }
+
+    if (!hasGame) {
+      $('status').textContent = seat === 0 ? 'Waiting for your opponent to join...' : 'Joining...';
+      ['drawBtn', 'rollBtn'].forEach(id => $(id).disabled = true);
+      $('hand').innerHTML = '';
+      $('players').innerHTML = '';
+      $('log').innerHTML = '';
+      return;
+    }
+
+    const myTurn = S.cur === seat && !S.over;
+
+    $('players').innerHTML = '';
+    S.players.forEach((p, i) => {
+      const d = document.createElement('div');
+      d.className = 'pl' + (!S.over && S.cur === i ? ' active' : '');
+      const flags = [p.frozen && 'Skipped next', i === seat && S.reverse && 'Reversed'].filter(Boolean).join(', ');
+      d.innerHTML = `<div class="name"><span class="dot" style="background:${i === 0 ? '#3a7bd5' : '#e0543c'}"></span>${i === seat ? 'You' : 'Opponent'} (P${i + 1})</div>
+        <div class="meta">Cards: ${p.count}${flags ? ' · ' + flags : ''}</div>`;
+      $('players').appendChild(d);
+    });
+
+    if (S.over) {
+      $('status').textContent = '';
+      $('overTitle').textContent = S.winner === seat ? 'You win!' : 'Opponent wins';
+      $('over').classList.add('show');
+    } else {
+      $('over').classList.remove('show');
+      if (myTurn) {
+        let hint = 'Your turn';
+        if (S.rolled) hint = 'Turn over';
+        else if (S.extra) hint = 'Roll again!';
+        else hint = S.played ? 'Your turn: roll the dice' : 'Your turn: play a matching card, draw, or roll';
+        $('status').textContent = hint;
+      } else {
+        $('status').textContent = `Opponent's turn`;
+      }
+    }
+
+    $('drawBtn').disabled = !myTurn || S.rolled || S.drew || S.over;
+    $('rollBtn').disabled = !myTurn || S.rolled || S.over;
+
+    const hand = $('hand');
+    hand.innerHTML = '';
+    if (!S.hand.length && !S.over) hand.textContent = '';
+    S.hand.forEach((card, i) => {
+      const match = card.c === 'wild' || card.c === S.color || card.v === S.top.v;
+      const playable = myTurn && !S.played && !S.rolled && match;
+      hand.appendChild(cardEl(card, i, playable));
+    });
+
+    const logEl = $('log');
+    logEl.innerHTML = '';
+    S.log.slice().reverse().slice(0, 14).forEach(line => {
+      const d = document.createElement('div');
+      d.textContent = line;
+      logEl.appendChild(d);
+    });
+  }
+
+  // ---------- Buttons ----------
+  $('drawBtn').onclick = () => act({ type: 'draw' });
+  $('rollBtn').onclick = () => act({ type: 'roll' });
+  $('rematchBtn').onclick = () => send({ t: 'rematch' });
+
+  // ---------- Networking ----------
+  const params = new URLSearchParams(location.search);
+
+  function connect() {
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    ws = new WebSocket(proto + location.host + '/ws');
+    ws.onopen = () => send({ t: 'join', room: params.get('room') });
+    ws.onmessage = e => {
+      const m = JSON.parse(e.data);
+      if (m.t === 'joined') {
+        seat = m.seat;
+        roomCode = m.room;
+        history.replaceState(null, '', '?room=' + roomCode);
+      } else if (m.t === 'state') {
+        connected = m.connected || connected;
+        if (m.code) roomCode = m.code;
+        if (m.state) {
+          S = m.state;
+          if (S.board) {
+            const key = S.board.map(r => r.join('')).join('|');
+            if (key !== boardKey) { boardKey = key; buildBoard(S.board); }
+          }
+          if (S.lastRoll) {
+            const key = S.lastRoll.n;
+            if (key !== lastRollKey) { lastRollKey = key; spinUntil = performance.now() + 700; }
+          }
+        } else {
+          S = null;
+        }
+        renderUI();
+      } else if (m.t === 'error') {
+        toast(m.msg);
+      }
+    };
+    ws.onclose = () => {
+      $('status').textContent = 'Disconnected. Reload to rejoin.';
+    };
+  }
+
+  connect();
+})();
+</script>
+</body>
+</html>
